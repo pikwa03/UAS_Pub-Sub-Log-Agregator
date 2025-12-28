@@ -1,0 +1,55 @@
+version: '3.9'
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: secretpass
+      POSTGRES_DB: log_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d log_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app_net
+
+  aggregator:
+    build:
+      context: ./aggregator
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:secretpass@db:5432/log_db
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  publisher:
+    build:
+      context: ./publisher
+      dockerfile: Dockerfile
+    depends_on:
+      - aggregator
+    environment:
+      - TARGET_URL=http://aggregator:8080/publish
+      - EVENTS_COUNT=800
+      - DUPLICATE_RATE=0.35
+    networks:
+      - app_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  app_net:
+    driver: bridge
